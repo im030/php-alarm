@@ -17,6 +17,8 @@
 #
 # Environment:
 #   BOARD          ssh target of the board, e.g. root@192.168.69.x
+#   BOARD_PORT       ssh port for BOARD (default: 22); a ~/.ssh/config
+#                    Host entry with 'Port' works too
 #   CROSS_COMPILE  toolchain prefix          (default: aarch64-linux-gnu-)
 #   SYSROOT        target sysroot            (default: /usr/${CROSS_COMPILE%-})
 #   DB_DRIVER      mysql|pgsql|sqlite        (default: mysql)
@@ -27,6 +29,7 @@ set -euo pipefail
 REPODIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 BOARD="${BOARD:-}"
+BOARD_PORT="${BOARD_PORT:-}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 SYSROOT="${SYSROOT:-/usr/${CROSS_COMPILE%-}}"
 
@@ -40,10 +43,23 @@ SPLIT_PKGS=(php php-fpm php-gd php-sqlite php-sodium)
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 info() { printf ':: %s\n' "$*"; }
 
-usage() { sed -n '3,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+# Custom ssh port: rsync wants -e "ssh -p N", scp wants -P N, ssh wants -p N.
+# When BOARD_PORT is unset these stay empty and ssh/rsync/scp fall back to
+# port 22 or whatever ~/.ssh/config says for $BOARD.
+RSYNC_PORT=()
+SCP_PORT=()
+SSH_PORT=()
+if [[ -n "$BOARD_PORT" ]]; then
+    [[ "$BOARD_PORT" =~ ^[0-9]+$ ]] || die "BOARD_PORT must be a port number, got: $BOARD_PORT"
+    RSYNC_PORT=(-e "ssh -p $BOARD_PORT")
+    SCP_PORT=(-P "$BOARD_PORT")
+    SSH_PORT=(-p "$BOARD_PORT")
+fi
 
 need_board() {
-    [[ -n "$BOARD" ]] || die "BOARD is not set — e.g.:  BOARD=root@192.168.69.x ./build-php.sh $1"
+    [[ -n "$BOARD" ]] || die "BOARD is not set — e.g.:  BOARD=root@192.168.69.x ./build-php.sh $1   (custom ssh port: BOARD_PORT=<port>)"
 }
 
 check_toolchain() {
@@ -82,8 +98,8 @@ cmd_sysroot() {
     check_toolchain
     info "Mirroring $BOARD:/usr/{lib,include} into $SYSROOT/usr/ (sudo may prompt)"
     sudo mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/include"
-    sudo rsync -a --delete "$BOARD:/usr/lib/"     "$SYSROOT/usr/lib/"
-    sudo rsync -a --delete "$BOARD:/usr/include/" "$SYSROOT/usr/include/"
+    sudo rsync -a --delete "${RSYNC_PORT[@]+"${RSYNC_PORT[@]}"}" "$BOARD:/usr/lib/"     "$SYSROOT/usr/lib/"
+    sudo rsync -a --delete "${RSYNC_PORT[@]+"${RSYNC_PORT[@]}"}" "$BOARD:/usr/include/" "$SYSROOT/usr/include/"
     info "Sysroot ready: $SYSROOT"
 }
 
@@ -114,11 +130,11 @@ cmd_deploy() {
     done
 
     info "Copying ${#files[@]} packages to $BOARD:/tmp/"
-    scp "${files[@]}" "$BOARD:/tmp/"
+    scp "${SCP_PORT[@]+"${SCP_PORT[@]}"}" "${files[@]}" "$BOARD:/tmp/"
 
     local remote=()
     for f in "${files[@]}"; do remote+=("/tmp/$(basename "$f")"); done
-    ssh -t "$BOARD" "sudo pacman -U --noconfirm ${remote[*]}"
+    ssh -t "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" "sudo pacman -U --noconfirm ${remote[*]}"
 
     cat <<EOF
 
