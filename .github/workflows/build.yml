@@ -194,7 +194,9 @@ jobs:
             v="$(maxver "$f" || true)"
             [[ -n "$v" ]] || continue
             printf '%-10s  %s\n' "GLIBC_$v" "${f#"$work"/}"
-            if [[ "$(printf '%s\n%s\n' "$ceiling" "$v" | sort -V | head -n1)" != "$ceiling" ]]; then
+            # error when the binary's max node exceeds the ceiling: compare
+            # the MAX (tail) — head would take the min and fire for v < ceiling
+            if [[ "$(printf '%s\n%s\n' "$ceiling" "$v" | sort -V | tail -n1)" != "$ceiling" ]]; then
               echo "::error::${f#"$work"/} needs GLIBC_$v > board's GLIBC_$ceiling"
               fail=1
             fi
