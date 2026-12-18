@@ -103,7 +103,8 @@ same toolchain as the host prerequisites above (the cross packages and
 Each run:
 
 1. builds the sysroot from the ALARM mirror (download cache, daily key),
-2. runs `makepkg` with `PHP_VERSION`/`DB_DRIVER` from the inputs,
+2. runs `makepkg` with `PHP_VERSION`/`DB_DRIVER` from the inputs — as a
+   non-root `build` user, because makepkg refuses to run as root,
 3. re-verifies that no shipped binary demands a glibc version node newer
    than the board's (the PKGBUILD guard is the enforcement; this prints
    the result in the log),
@@ -113,10 +114,10 @@ Each run:
 5. uploads the five packages as artifact `php-<version>-aarch64-<driver>`.
 
 php.net rotates between two release signing keys (Daniel Scherzer and
-Volker Dusch); both ship in `keys/pgp/` and are imported into the
-container's keyring — makepkg verifies source `.asc` files with plain
-`gpg` against the default keyring (no keyserver auto-fetch), so the keys
-must be present for any version's build to pass.
+Volker Dusch); both ship in `keys/pgp/` and are imported into the build
+user's keyring — makepkg verifies source `.asc` files with plain `gpg`
+against the invoking user's keyring (no keyserver auto-fetch), so the
+keys must be present for any version's build to pass.
 
 ## Configuration knobs (environment variables)
 

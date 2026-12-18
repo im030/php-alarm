@@ -64,20 +64,25 @@ jobs:
             base-devel sudo shadow curl libarchive gnupg git \
             qemu-user-static \
             aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc aarch64-linux-gnu-binutils
+          # makepkg refuses to run as root (makepkg 6+), so the build runs
+          # as this user. The container itself stays root for everything else.
+          useradd -m -s /bin/bash build
 
       - uses: actions/checkout@v4
 
-      - name: Import PHP signing key
-        # makepkg verifies source .asc files with plain gpg against the
-        # default keyring (no keyserver auto-fetch). The key is shipped in
-        # the repo, so verification is deterministic and offline-friendly.
+      - name: Prepare build user
+        # makepkg runs as the 'build' user (it refuses root). Hand it the
+        # workspace, and import php.net's release signing keys into its
+        # keyring: makepkg verifies source .asc files with plain gpg against
+        # the invoking user's keyring (no keyserver auto-fetch), and the
+        # keys ship in the repo so verification is deterministic. php.net
+        # rotates between two signing keys; both must be present.
         run: |
           set -eux
-          gpg --batch --yes --import keys/pgp/*.asc
-          # php.net rotates between two release signing keys; both must be
-          # present (see keys/pgp/).
-          gpg --list-keys D95C03BC702BE9515344AE3374E44BC9067701A5
-          gpg --list-keys 49D9AF6BC72A80D6691719C8AA23F5BE9C7097D4
+          chown -R build:build "$GITHUB_WORKSPACE"
+          su - build -c "cd '$GITHUB_WORKSPACE' && gpg --batch --yes --import keys/pgp/*.asc"
+          su - build -c "gpg --list-keys D95C03BC702BE9515344AE3374E44BC9067701A5"
+          su - build -c "gpg --list-keys 49D9AF6BC72A80D6691719C8AA23F5BE9C7097D4"
 
       - name: Resolve build parameters
         run: |
@@ -107,14 +112,23 @@ jobs:
             alarm-pkgcache-
 
       - name: Build sysroot (from ALARM mirror packages)
-        run: ./build-php.sh sysroot
+        run: |
+          set -eux
+          ./build-php.sh sysroot
+          # The PKGBUILD rewrites the sysroot's libc/libm ld scripts in
+          # place during build() (cross-linking fix), and makepkg runs as
+          # the 'build' user — it needs write access to the sysroot tree.
+          chown -R build:build "$SYSROOT/usr"
 
       - name: Build packages
-        # PHP_VERSION + DB_DRIVER come from the environment (GITHUB_ENV);
-        # makepkg passes them into the PKGBUILD. --nodeps skips the
-        # dependency check: the container has the full cross toolchain +
-        # qemu, and the packages' runtime deps are not needed to build.
-        run: ./build-php.sh pkg --nodeps
+        # makepkg refuses to run as root, so it runs as the 'build' user;
+        # PHP_VERSION/DB_DRIVER/SYSROOT are passed through su's command
+        # string. --nodeps skips the dependency check: the container has
+        # the full cross toolchain + qemu, and the packages' runtime deps
+        # are not needed to build.
+        run: |
+          set -eux
+          su - build -c "cd '$GITHUB_WORKSPACE' && SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"
 
       - name: Verify glibc version nodes
         # The PKGBUILD already fails the build when a binary demands a glibc
