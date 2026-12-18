@@ -229,8 +229,17 @@ jobs:
           # the shipped php.ini auto-loads curl + zip (php.ini.patch)
           qemu-aarch64-static -L "$qpre" /usr/bin/php -m | grep -E '^(curl|zip)$'
           qemu-aarch64-static -L "$qpre" /usr/bin/php-fpm -t
-          out="$(qemu-aarch64-static -L "$qpre" /usr/bin/php /usr/bin/phar.phar 2>&1 || true)"
-          [[ "$out" == *phar* ]] || { echo "::error::phar.phar broken"; exit 1; }
+          # phar: the command must be shipped and answer. A missing phar.phar
+          # makes php exit 255 with "Could not open input file: ..." — which
+          # still contains "phar", so the old substring check passed even when
+          # the file was absent. Require the file + symlink and rc 0 instead
+          # (a valid phar answers "No command given, check ... help" and
+          # exits 0; wording-independent across PHP versions).
+          [[ -f /usr/bin/phar.phar && -L /usr/bin/phar ]] \
+              || { echo "::error::phar.phar/phar not shipped"; exit 1; }
+          rc=0
+          out="$(qemu-aarch64-static -L "$qpre" /usr/bin/php /usr/bin/phar.phar 2>&1)" || rc=$?
+          [[ "$rc" -eq 0 ]] || { echo "::error::phar.phar broken (rc=$rc): $out"; exit 1; }
           cat > /tmp/smoke.php <<'PHPEOF'
           <?php
           $exts = ['bcmath','bz2','calendar','curl','exif','ftp','gettext','gmp',
