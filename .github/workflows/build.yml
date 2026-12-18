@@ -120,6 +120,18 @@ jobs:
           # the 'build' user — it needs write access to the sysroot tree.
           chown -R build:build "$SYSROOT/usr"
 
+      - name: Pre-flight cross-compiler check (as build user)
+        # Reproduces configure's workability test with the exact flag sets
+        # build() uses, so a toolchain/flag problem surfaces here with
+        # gcc's own error instead of an opaque 'C compiler cannot create
+        # executables' deep in the build. Test 1: bare toolchain. Test 2:
+        # the PKGBUILD's cross flags plus stock makepkg.conf LDFLAGS.
+        run: |
+          set -eux
+          printf 'int main(void){return 0;}\n' > /tmp/pf.c
+          su - build -c "aarch64-linux-gnu-gcc /tmp/pf.c -o /tmp/pf && echo 'pre-flight plain: OK'"
+          su - build -c "aarch64-linux-gnu-gcc -O2 -pipe -I'$SYSROOT/usr/include' /tmp/pf.c -L'$SYSROOT/usr/lib' -Wl,-rpath-link,'$SYSROOT/usr/lib' -Wl,--allow-shlib-undefined -Wl,-O1,--sort-common,--as-needed,-z,relro,-z,now -o /tmp/pf2 && echo 'pre-flight with PKGBUILD flags: OK'"
+
       - name: Build packages
         # makepkg refuses to run as root, so it runs as the 'build' user;
         # PHP_VERSION/DB_DRIVER/SYSROOT are passed through su's command
@@ -128,7 +140,15 @@ jobs:
         # are not needed to build.
         run: |
           set -eux
-          su - build -c "cd '$GITHUB_WORKSPACE' && SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"
+          if ! su - build -c "cd '$GITHUB_WORKSPACE' && SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"; then
+              echo "::error::makepkg failed — dumping config.log + a compiler probe"
+              find "$GITHUB_WORKSPACE/src" -name config.log 2>/dev/null | while read -r c; do
+                  echo "--- $c ---"
+                  tail -n 80 "$c"
+              done
+              su - build -c "aarch64-linux-gnu-gcc -v /tmp/pf.c -o /tmp/pf3" 2>&1 | tail -n 40 || true
+              exit 1
+          fi
 
       - name: Verify glibc version nodes
         # The PKGBUILD already fails the build when a binary demands a glibc
