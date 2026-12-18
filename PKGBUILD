@@ -187,21 +187,48 @@ build() {
             error "sysroot $SYSROOT lacks glibc — the board's libc/libm/ld-linux must be in the sysroot, else binaries get built against the toolchain's newer glibc (e.g. GLIBC_2.44) and fail on the board"
 
         # Arch/ALARM ship libc.so/libm.so as GNU ld scripts whose GROUP members
-        # are absolute /usr/lib paths. The cross linker resolves those literally
-        # on the host (hitting the x86_64 libs there), skips them and falls back
-        # to the toolchain's newer glibc — binaries then demand version nodes
-        # (e.g. GLIBC_2.44 for cosh/sinh) the board's older glibc lacks. Rewrite
-        # the script members to sysroot-absolute paths so -lc/-lm bind the
-        # board's glibc. Idempotent: rewritten paths no longer match " /usr/lib/".
-        local _script
-        for _script in "$SYSROOT"/usr/lib/*.so; do
-            [[ -f "$_script" ]] || continue
-            # skip real ELFs (incl. symlinks to them) — only text ld scripts
-            [[ "$(head -c 4 "$_script" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] && continue
-            grep -q 'GROUP ( /' "$_script" 2>/dev/null || continue
-            sed -i -E "s# /usr/lib/# $SYSROOT/usr/lib/#g; s# /lib/# $SYSROOT/lib/#g" "$_script"
-            echo ":: rewrote ld script for cross linking: $_script"
-        done
+        # are absolute /usr/lib (or /lib) paths. Whether they need rewriting
+        # depends on where $SYSROOT sits relative to the toolchain's own
+        # sysroot:
+        #
+        # - The cross toolchain is built with --with-sysroot=/usr/<chost>, and
+        #   its driver hands that sysroot to ld. For scripts ld finds *inside*
+        #   that sysroot, ld prepends the sysroot to every absolute GROUP
+        #   member. When $SYSROOT is the toolchain directory (the default),
+        #   the stock scripts therefore already resolve through the sysroot —
+        #   rewriting their members to "$SYSROOT/usr/lib/..." doubles the
+        #   prefix and ld dies with "cannot find <sysroot>/usr/lib/libc.so.6
+        #   inside <sysroot>" (the CI 'C compiler cannot create executables'
+        #   failure). Keep them as shipped in that case.
+        # - When $SYSROOT is a separate tree, ld takes the members verbatim,
+        #   so they must name the target libs absolutely — otherwise the host's
+        #   x86_64 /usr/lib libs get picked and binaries demand version nodes
+        #   (e.g. GLIBC_2.44) the board's older glibc lacks. Rewrite then.
+        #   Idempotent: rewritten paths no longer match " /usr/lib/".
+        local _toolchain_sysroot _script
+        _toolchain_sysroot="$("$CC" -print-sysroot 2>/dev/null)" || _toolchain_sysroot=""
+        if [[ "${SYSROOT%/}" == "${_toolchain_sysroot%/}" ]]; then
+            echo ":: sysroot $SYSROOT is the toolchain's own — keeping stock ld scripts (the driver's --sysroot maps their members)"
+            # undo an earlier rewrite: members carrying the $SYSROOT prefix
+            # would get the sysroot prepended a second time
+            for _script in "$SYSROOT"/usr/lib/*.so; do
+                [[ -f "$_script" ]] || continue
+                # skip real ELFs (incl. symlinks to them) — only text ld scripts
+                [[ "$(head -c 4 "$_script" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] && continue
+                grep -q "GROUP ( $SYSROOT/" "$_script" 2>/dev/null || continue
+                sed -i -E "s# $SYSROOT/usr/lib/# /usr/lib/#g; s# $SYSROOT/lib/# /lib/#g" "$_script"
+                echo ":: restored stock ld script: $_script"
+            done
+        else
+            for _script in "$SYSROOT"/usr/lib/*.so; do
+                [[ -f "$_script" ]] || continue
+                # skip real ELFs (incl. symlinks to them) — only text ld scripts
+                [[ "$(head -c 4 "$_script" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] && continue
+                grep -q 'GROUP ( /' "$_script" 2>/dev/null || continue
+                sed -i -E "s# /usr/lib/# $SYSROOT/usr/lib/#g; s# /lib/# $SYSROOT/lib/#g" "$_script"
+                echo ":: rewrote ld script for cross linking: $_script"
+            done
+        fi
     fi
 
     local host_flag=()
