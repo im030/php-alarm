@@ -22,6 +22,8 @@
 #                    Host entry with 'Port' works too
 #   CROSS_COMPILE  toolchain prefix          (default: aarch64-linux-gnu-)
 #   SYSROOT        target sysroot            (default: /usr/${CROSS_COMPILE%-})
+#   PHP_VERSION    PHP version to build        (default: 8.5.14; passed to
+#                  the PKGBUILD — other versions are downloaded from php.net)
 #   ALARM_MIRROR   ALARM package repo base   (default: http://mi.us.mirror.archlinuxarm.org/aarch64)
 #   PKG_CACHE      package/db download cache (default: .pkgcache in this dir)
 #   DB_DRIVER      mysql|pgsql|sqlite        (default: mysql)
@@ -58,7 +60,7 @@ sysroot_seed_pkgs() {
     printf '%s\n' "${pkgs[@]}"
 }
 
-usage() { sed -n '3,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # Custom ssh port: scp wants -P N, ssh wants -p N. When BOARD_PORT is unset
 # these stay empty and ssh/scp fall back to port 22 or whatever
@@ -313,15 +315,12 @@ cmd_native() {
 
 cmd_deploy() {
     need_board deploy
-    local pkgver pkgrel
-    pkgver="$(sed -n 's/^pkgver=\([0-9.][0-9.]*\)$/\1/p' "$REPODIR/PKGBUILD" | head -n1)"
-    pkgrel="$(sed -n 's/^pkgrel=\([0-9]\+\)$/\1/p' "$REPODIR/PKGBUILD" | head -n1)"
-    [[ -n "$pkgver" && -n "$pkgrel" ]] || die "could not parse pkgver/pkgrel from PKGBUILD"
-
+    # Find the newest built package per split package (works for any
+    # PHP_VERSION, incl. several versions built side by side).
     local name f files=()
     for name in "${SPLIT_PKGS[@]}"; do
-        f="$REPODIR/$name-$pkgver-$pkgrel-aarch64.pkg.tar.zst"
-        [[ -f "$f" ]] || die "missing $name package — run first:  ./build-php.sh pkg"
+        f=$(ls -1t "$REPODIR/$name-"*.pkg.tar.zst 2>/dev/null | head -n1)
+        [[ -n "$f" ]] || die "missing $name package — run first:  ./build-php.sh pkg"
         files+=("$f")
     done
 

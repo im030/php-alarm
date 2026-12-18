@@ -1,0 +1,229 @@
+name: build
+
+# Builds the split packages (php, php-fpm, php-gd, php-sqlite, php-sodium)
+# for the Rock 5B (RK3588, aarch64) inside an Arch Linux container on an
+# ubuntu-latest runner — the same toolchain the README's host prerequisites
+# describe (aarch64-linux-gnu-* cross toolchain + qemu user-mode emulation).
+#
+# Triggers:
+#   - workflow_dispatch: enter the PHP version (X.Y.Z) and the DB driver
+#   - push of a tag v<X.Y.Z>: the version is taken from the tag
+#
+# Result: the five *.pkg.tar.zst files as a workflow artifact, after a
+# glibc version-node check (nothing may exceed the board's glibc) and a
+# qemu smoke test (php -v, ini auto-load, php-fpm -t, phar.phar, and all
+# 23 shared modules with functional checks).
+
+on:
+  workflow_dispatch:
+    inputs:
+      php_version:
+        description: 'PHP version to build (X.Y.Z, e.g. 8.5.14)'
+        required: true
+        default: '8.5.14'
+        type: string
+      db_driver:
+        description: 'Database driver compiled into php'
+        required: false
+        default: 'mysql'
+        type: choice
+        options:
+          - mysql
+          - pgsql
+          - sqlite
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 90
+    env:
+      # matches build-php.sh's default; the toolchain installs here too
+      SYSROOT: /usr/aarch64-linux-gnu
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          set -eux
+          # Refresh the keyring first so the -Syu below can verify the
+          # updated packages (the image's keyring may lag the mirror).
+          pacman -Sy --noconfirm archlinux-keyring
+          # base-devel: make/makepkg/fakeroot/patch/pkgconf. The cross
+          # toolchain (gcc pulls binutils + target glibc) and qemu
+          # user-mode emulation mirror the README host prerequisites.
+          # Note: Arch names the static-emulator package qemu-user-static
+          # (Artix calls it qemu-arm-static).
+          pacman -Syu --noconfirm --needed \
+            base-devel sudo shadow curl libarchive gnupg git \
+            qemu-user-static \
+            aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc aarch64-linux-gnu-binutils
+
+      - uses: actions/checkout@v4
+
+      - name: Import PHP signing key
+        # makepkg verifies source .asc files with plain gpg against the
+        # default keyring (no keyserver auto-fetch). The key is shipped in
+        # the repo, so verification is deterministic and offline-friendly.
+        run: |
+          set -eux
+          gpg --batch --yes --import keys/pgp/*.asc
+          # php.net rotates between two release signing keys; both must be
+          # present (see keys/pgp/).
+          gpg --list-keys D95C03BC702BE9515344AE3374E44BC9067701A5
+          gpg --list-keys 49D9AF6BC72A80D6691719C8AA23F5BE9C7097D4
+
+      - name: Resolve build parameters
+        run: |
+          set -eu
+          v='${{ inputs.php_version }}'
+          [[ -n "$v" ]] || v="${GITHUB_REF_NAME#v}"   # tag push: v8.5.14 -> 8.5.14
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::invalid php version '$v' (expected X.Y.Z)"
+            exit 1
+          }
+          d='${{ inputs.db_driver }}'
+          [[ -n "$d" ]] || d=mysql
+          echo "PHP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "DB_DRIVER=$d" >> "$GITHUB_ENV"
+          echo "::notice::building PHP $v (DB_DRIVER=$d)"
+
+      - name: Compute cache date
+        id: cdate
+        run: echo "d=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache ALARM mirror downloads
+        uses: actions/cache@v4
+        with:
+          path: .pkgcache
+          key: alarm-pkgcache-${{ steps.cdate.outputs.d }}
+          restore-keys: |
+            alarm-pkgcache-
+
+      - name: Build sysroot (from ALARM mirror packages)
+        run: ./build-php.sh sysroot
+
+      - name: Build packages
+        # PHP_VERSION + DB_DRIVER come from the environment (GITHUB_ENV);
+        # makepkg passes them into the PKGBUILD. --nodeps skips the
+        # dependency check: the container has the full cross toolchain +
+        # qemu, and the packages' runtime deps are not needed to build.
+        run: ./build-php.sh pkg --nodeps
+
+      - name: Verify glibc version nodes
+        # The PKGBUILD already fails the build when a binary demands a glibc
+        # node newer than the board's; this re-checks the shipped files and
+        # prints the result for the log.
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          for f in ./*.pkg.tar.zst; do bsdtar -xf "$f" -C "$work"; done
+          maxver() {
+            aarch64-linux-gnu-readelf -V "$1" 2>/dev/null \
+              | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' \
+              | sort -V | tail -n1
+          }
+          ceiling="$(maxver "$SYSROOT/usr/lib/libc.so.6")"
+          [[ -n "$ceiling" ]] || { echo "::error::sysroot glibc not found"; exit 1; }
+          echo "board glibc ceiling: GLIBC_$ceiling"
+          fail=0
+          while IFS= read -r -d '' f; do
+            [[ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]] || continue
+            v="$(maxver "$f" || true)"
+            [[ -n "$v" ]] || continue
+            printf '%-10s  %s\n' "GLIBC_$v" "${f#"$work"/}"
+            if [[ "$(printf '%s\n%s\n' "$ceiling" "$v" | sort -V | head -n1)" != "$ceiling" ]]; then
+              echo "::error::${f#"$work"/} needs GLIBC_$v > board's GLIBC_$ceiling"
+              fail=1
+            fi
+          done < <(find "$work/usr/bin" "$work/usr/lib/php" -type f -print0 2>/dev/null)
+          exit "$fail"
+
+      - name: Smoke test (qemu user-mode emulation)
+        run: |
+          set -euo pipefail
+          # qemu prefix: the board's libraries from the sysroot, overlaid
+          # with the host cross-toolchain runtime (libstdc++ etc. — ALARM's
+          # gcc-libs is an empty stub). Same layout the PKGBUILD builds for
+          # phar generation.
+          qpre=/tmp/qpre
+          rm -rf "$qpre"
+          mkdir -p "$qpre/usr"
+          cp -a "$SYSROOT/usr/lib" "$qpre/usr/lib"
+          cp -a "$SYSROOT/lib/." "$qpre/usr/lib/" 2>/dev/null || true
+          ln -s usr/lib "$qpre/lib"
+          # Install the packages into / — mirrors pacman -U on the board, so
+          # the baked-in paths (/usr/lib/php/modules, /etc/php) exist.
+          for f in ./*.pkg.tar.zst; do
+            bsdtar -xf "$f" -C / \
+              --exclude '.PKGINFO' --exclude '.MTREE' --exclude '.BUILDINFO'
+          done
+          # php-fpm's www.conf pool user (the container has no 'http' user)
+          getent group http >/dev/null || groupadd -r http
+          getent passwd http >/dev/null || useradd -r -g http -s /sbin/nologin -d /var/empty http
+          qemu-aarch64-static -L "$qpre" /usr/bin/php -v
+          # the shipped php.ini auto-loads curl + zip (php.ini.patch)
+          qemu-aarch64-static -L "$qpre" /usr/bin/php -m | grep -E '^(curl|zip)$'
+          qemu-aarch64-static -L "$qpre" /usr/bin/php-fpm -t
+          out="$(qemu-aarch64-static -L "$qpre" /usr/bin/php /usr/bin/phar.phar 2>&1 || true)"
+          [[ "$out" == *phar* ]] || { echo "::error::phar.phar broken"; exit 1; }
+          cat > /tmp/smoke.php <<'PHPEOF'
+          <?php
+          $exts = ['bcmath','bz2','calendar','curl','exif','ftp','gettext','gmp',
+                   'iconv','intl','mysqli','pdo_mysql','shmop','soap','sockets',
+                   'sysvmsg','sysvsem','sysvshm','zip','gd','sqlite3','pdo_sqlite',
+                   'sodium'];
+          $fail = [];
+          foreach ($exts as $e) {
+              if (!extension_loaded($e)) $fail[] = "$e: not loaded";
+          }
+          $checks = [
+              'bcmath'     => fn() => bcadd('1', '2') === '3',
+              'curl'       => fn() => is_array(curl_version()),
+              'gmp'        => fn() => gmp_strval(gmp_div('6', '2')) === '3',
+              'intl'       => fn() => is_string(idn_to_ascii('muenchen.de', IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46)),
+              'mysqli'     => fn() => class_exists('mysqli'),
+              'pdo_mysql'  => fn() => in_array('mysql', PDO::getAvailableDrivers(), true),
+              'gd'         => fn() => ($im = imagecreate(10, 10)) !== false
+                               && imagecolorallocate($im, 1, 2, 3) !== false,
+              'sqlite3'    => fn() => ($db = new SQLite3(':memory:')) !== false,
+              'pdo_sqlite' => fn() => ($db = new PDO('sqlite:')) !== false,
+              'sodium'     => fn() => sodium_bin2hex('ab') === '6162',
+              'zip'        => fn() => class_exists('ZipArchive'),
+          ];
+          foreach ($checks as $name => $fn) {
+              if (!extension_loaded($name)) continue;
+              try {
+                  if (!$fn()) $fail[] = "$name: functional check failed";
+              } catch (Throwable $e) {
+                  $fail[] = "$name: " . $e->getMessage();
+              }
+          }
+          if ($fail) {
+              foreach ($fail as $f) fwrite(STDERR, "FAIL: $f\n");
+              exit(1);
+          }
+          echo 'ALL OK (' . count($exts) . " shared modules)\n";
+          PHPEOF
+          mods=(bcmath bz2 calendar curl exif ftp gettext gmp iconv intl mysqli \
+                pdo_mysql shmop soap sockets sysvmsg sysvsem sysvshm zip gd \
+                sqlite3 pdo_sqlite sodium)
+          args=(-n "-d" "extension_dir=/usr/lib/php/modules")
+          for m in "${mods[@]}"; do args+=("-d" "extension=$m"); done
+          qemu-aarch64-static -L "$qpre" /usr/bin/php "${args[@]}" /tmp/smoke.php
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-${{ env.PHP_VERSION }}-aarch64-${{ env.DB_DRIVER }}
+          path: |
+            *.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 30

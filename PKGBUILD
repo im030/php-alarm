@@ -19,6 +19,9 @@
 # Knobs (environment variables):
 #   CROSS_COMPILE   toolchain prefix; setting it enables cross mode
 #   SYSROOT         target sysroot            (default: /usr/$CHOST)
+#   PHP_VERSION     PHP version to build      (default: 8.5.14; the tracked
+#                   tarball covers the default only — other versions are
+#                   downloaded from php.net and their sha256 is not pinned)
 #   DB_DRIVER       mysql | pgsql | sqlite    (default: mysql)
 #   FPM_USER        php-fpm pool user         (default: http)
 #   FPM_GROUP       php-fpm pool group        (default: http)
@@ -29,7 +32,7 @@
 
 pkgbase=php
 pkgname=('php' 'php-fpm' 'php-gd' 'php-sqlite' 'php-sodium')
-pkgver=8.5.14
+pkgver="${PHP_VERSION:-8.5.14}"
 pkgrel=1
 license=('PHP-3.01')
 url='https://www.php.net/'
@@ -40,12 +43,28 @@ source=(
     'php.ini.patch'
     'php-fpm.tmpfiles'
 )
-sha256sums=('1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
-            'SKIP'
-            '78b8074461cdfc5d4e0ba428a8387f308d60720c8ad35c6176801e5088f02090'
-            '3cb032e719fe40963258616dcfe4937a6043042a31faef417c05dcb6e7295094'
-            '640dba0d960bfeaae9ad38d2826d3f6b5d6c175a4d3e16664eefff29141faad5')
-validpgpkeys=('D95C03BC702BE9515344AE3374E44BC9067701A5')  # Daniel Scherzer (for PHP)
+# The default version's tarball (+ signature) is tracked in git, so its
+# sha256 is pinned and the build works offline. For any other PHP_VERSION
+# makepkg downloads from php.net; the tarball sha256 cannot be pinned in
+# advance (the .asc is still GPG-verified via validpgpkeys).
+if [[ "$pkgver" == 8.5.14 ]]; then
+    sha256sums=('1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e'
+                'SKIP'
+                '78b8074461cdfc5d4e0ba428a8387f308d60720c8ad35c6176801e5088f02090'
+                '3cb032e719fe40963258616dcfe4937a6043042a31faef417c05dcb6e7295094'
+                '640dba0d960bfeaae9ad38d2826d3f6b5d6c175a4d3e16664eefff29141faad5')
+else
+    sha256sums=('SKIP'
+                'SKIP'
+                '78b8074461cdfc5d4e0ba428a8387f308d60720c8ad35c6176801e5088f02090'
+                '3cb032e719fe40963258616dcfe4937a6043042a31faef417c05dcb6e7295094'
+                '640dba0d960bfeaae9ad38d2826d3f6b5d6c175a4d3e16664eefff29141faad5')
+fi
+# php.net signs releases with two keys (it rotates between them); both are
+# shipped in keys/pgp/ and imported by CI (makepkg verifies source .asc
+# files with plain gpg against the default keyring — no keyserver fetch).
+validpgpkeys=('D95C03BC702BE9515344AE3374E44BC9067701A5'  # Daniel Scherzer (for PHP)
+              '49D9AF6BC72A80D6691719C8AA23F5BE9C7097D4')  # Volker Dusch (for PHP)
 
 _interpreter=${pkgver%.*}    # e.g. 8.5
 

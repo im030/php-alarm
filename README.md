@@ -38,7 +38,10 @@ so the board needs `pcre2` and `gd` installed.
 Prerequisites on the host:
 
     sudo pacman -S aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc \
-        aarch64-linux-gnu-binutils qemu-arm-static
+        aarch64-linux-gnu-binutils qemu-user-static
+
+(Arch names the static-emulator package `qemu-user-static`; on Artix it is
+`qemu-arm-static` — both provide `qemu-aarch64-static`.)
 
 1. Construct the cross sysroot — by default from ALARM mirror packages
    (no board needed, reproducible):
@@ -62,6 +65,15 @@ Prerequisites on the host:
 
    Produces five `*.pkg.tar.zst` files in this directory.
 
+   To build a different version (e.g. 8.5.13):
+
+       PHP_VERSION=8.5.13 ./build-php.sh pkg
+
+   makepkg downloads that tarball from php.net (only the default 8.5.14
+   pair is tracked in git); the `.asc` is still GPG-verified via
+   `keys/pgp/`, but a non-default tarball's sha256 is not pinned. The
+   shipped patches target the 8.5 series.
+
 3. Deploy to the board:
 
        BOARD=root@192.168.69.144 ./build-php.sh deploy
@@ -77,6 +89,35 @@ board's own toolchain. `./build-php.sh native` is the equivalent shortcut.
 
 Run `./build-php.sh --help` for the full command list.
 
+## CI (GitHub Actions)
+
+`.github/workflows/build.yml` builds the packages automatically on an
+`ubuntu-latest` runner, inside an `archlinux:base-devel` container — the
+same toolchain as the host prerequisites above (the cross packages and
+`qemu-user-static` are in Arch's official `extra` repo):
+
+- **workflow_dispatch** — enter the PHP version (`php_version`, `X.Y.Z`)
+  and the DB driver; defaults `8.5.14` / `mysql`.
+- **tag push** (`v8.5.14` etc.) — the version is taken from the tag.
+
+Each run:
+
+1. builds the sysroot from the ALARM mirror (download cache, daily key),
+2. runs `makepkg` with `PHP_VERSION`/`DB_DRIVER` from the inputs,
+3. re-verifies that no shipped binary demands a glibc version node newer
+   than the board's (the PKGBUILD guard is the enforcement; this prints
+   the result in the log),
+4. smoke-tests everything under qemu user-mode emulation: `php -v`, the
+   shipped ini's curl+zip auto-load, `php-fpm -t`, `phar.phar`, and all
+   23 shared modules with functional checks,
+5. uploads the five packages as artifact `php-<version>-aarch64-<driver>`.
+
+php.net rotates between two release signing keys (Daniel Scherzer and
+Volker Dusch); both ship in `keys/pgp/` and are imported into the
+container's keyring — makepkg verifies source `.asc` files with plain
+`gpg` against the default keyring (no keyserver auto-fetch), so the keys
+must be present for any version's build to pass.
+
 ## Configuration knobs (environment variables)
 
 | Variable | Meaning | Default |
@@ -85,6 +126,7 @@ Run `./build-php.sh --help` for the full command list.
 | `BOARD_PORT` | ssh port for `BOARD`, e.g. `2222` (sets the port flag for ssh/scp automatically). A `~/.ssh/config` `Host` entry with `Port` also works | `22` |
 | `CROSS_COMPILE` | toolchain prefix; setting it enables cross mode | unset (native) |
 | `SYSROOT` | target sysroot | `/usr/$CHOST` |
+| `PHP_VERSION` | PHP version to build (`X.Y.Z`); the tracked tarball + signature covers the default only — other versions are downloaded from php.net and GPG-verified, but their sha256 is not pinned | `8.5.14` |
 | `ALARM_MIRROR` | ALARM package repo base URL used by the package-based `sysroot` | `http://mi.us.mirror.archlinuxarm.org/aarch64` |
 | `PKG_CACHE` | package/db download cache for the package-based `sysroot` | `.pkgcache` in this directory |
 | `DB_DRIVER` | `mysql`, `pgsql`, or `sqlite` | `mysql` |
@@ -170,7 +212,9 @@ imagecreate via external libgd, SQLite3, sodium, …).
 | `php-fpm.patch` | upstream Arch patch: fpm unix-socket listen, syslog error_log, pid path |
 | `php.ini.patch` | production ini: `extension_dir` + curl/zip enabled |
 | `php-fpm.tmpfiles` | tmpfiles.d entry for `/run/php-fpm` |
-| `php-8.5.14.tar.xz{,.asc}` | release tarball + GPG signature |
+| `php-8.5.14.tar.xz{,.asc}` | release tarball + GPG signature (default `PHP_VERSION`) |
+| `keys/pgp/` | php.net release signing keys (both keys php.net rotates between; imported by CI for `.asc` verification) |
+| `.github/workflows/build.yml` | CI: parameterized cross-build on ubuntu-latest (Arch container) |
 | `src/`, `pkg/`, `*.pkg.tar.zst`, `*.log` | build outputs (gitignored) |
 
 Source tarball: <https://www.php.net/distributions/php-8.5.14.tar.xz>,

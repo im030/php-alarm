@@ -4,3 +4,7 @@ pkg/
 *.pkg.tar.zst.sig
 *.log
 .pkgcache/
+# source tarballs for non-default PHP_VERSION builds (makepkg downloads
+# them into this directory; the default 8.5.14 pair is tracked)
+php-*.tar.xz
+php-*.tar.xz.asc
