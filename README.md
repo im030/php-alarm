@@ -74,7 +74,7 @@ Run `./build-php.sh --help` for the full command list.
 | Variable | Meaning | Default |
 |---|---|---|
 | `BOARD` | ssh target of the board (`user@host`); required by `sysroot`/`deploy` | unset |
-| `BOARD_PORT` | ssh port for `BOARD`, e.g. `2222` (sets the port flag for rsync/scp/ssh automatically). A `~/.ssh/config` `Host` entry with `Port` also works | `22` |
+| `BOARD_PORT` | ssh port for `BOARD`, e.g. `2222` (sets the port flag for ssh/scp automatically). A `~/.ssh/config` `Host` entry with `Port` also works | `22` |
 | `CROSS_COMPILE` | toolchain prefix; setting it enables cross mode | unset (native) |
 | `SYSROOT` | target sysroot | `/usr/$CHOST` |
 | `DB_DRIVER` | `mysql`, `pgsql`, or `sqlite` | `mysql` |

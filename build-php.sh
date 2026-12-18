@@ -45,15 +45,13 @@ info() { printf ':: %s\n' "$*"; }
 
 usage() { sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
-# Custom ssh port: rsync wants -e "ssh -p N", scp wants -P N, ssh wants -p N.
-# When BOARD_PORT is unset these stay empty and ssh/rsync/scp fall back to
-# port 22 or whatever ~/.ssh/config says for $BOARD.
-RSYNC_PORT=()
+# Custom ssh port: scp wants -P N, ssh wants -p N. When BOARD_PORT is unset
+# these stay empty and ssh/scp fall back to port 22 or whatever
+# ~/.ssh/config says for $BOARD.
 SCP_PORT=()
 SSH_PORT=()
 if [[ -n "$BOARD_PORT" ]]; then
     [[ "$BOARD_PORT" =~ ^[0-9]+$ ]] || die "BOARD_PORT must be a port number, got: $BOARD_PORT"
-    RSYNC_PORT=(-e "ssh -p $BOARD_PORT")
     SCP_PORT=(-P "$BOARD_PORT")
     SSH_PORT=(-p "$BOARD_PORT")
 fi
@@ -97,9 +95,15 @@ cmd_sysroot() {
     need_board sysroot
     check_toolchain
     info "Mirroring $BOARD:/usr/{lib,include} into $SYSROOT/usr/ (sudo may prompt)"
-    sudo mkdir -p "$SYSROOT/usr/lib" "$SYSROOT/usr/include"
-    sudo rsync -a --delete "${RSYNC_PORT[@]+"${RSYNC_PORT[@]}"}" "$BOARD:/usr/lib/"     "$SYSROOT/usr/lib/"
-    sudo rsync -a --delete "${RSYNC_PORT[@]+"${RSYNC_PORT[@]}"}" "$BOARD:/usr/include/" "$SYSROOT/usr/include/"
+    # tar-over-ssh, NOT rsync: the ssh client runs as the invoking user, so
+    # public-key auth from ~/.ssh (key file or agent) is used. Under sudo,
+    # ssh would run as root with root's ~/.ssh and a dropped SSH_AUTH_SOCK,
+    # breaking key-only login. sudo is used only to write into $SYSROOT;
+    # the board needs nothing but tar.
+    sudo mkdir -p "$SYSROOT/usr"
+    sudo rm -rf "$SYSROOT/usr/lib" "$SYSROOT/usr/include"
+    ssh "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" "tar -C /usr -cf - lib include" \
+        | sudo tar -xf - -C "$SYSROOT/usr"
     info "Sysroot ready: $SYSROOT"
 }
 
