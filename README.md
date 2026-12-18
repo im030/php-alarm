@@ -1,0 +1,167 @@
+# PHP 8.5 for Nextcloud — Rock 5B (RK3588, aarch64)
+
+Arch Linux ARM (ALARM) packaging of PHP 8.5.14 for the Radxa Rock 5B
+single-board computer, tuned for Nextcloud: CLI (`occ`) + PHP-FPM behind
+Apache. Split packages follow the upstream Arch/ALARM package structure.
+They can be cross-compiled on an x86_64 Arch/Artix host and installed on
+the board with `pacman`, or built natively on the board itself.
+
+## Packages
+
+| Package | Contents |
+|---|---|
+| `php` | CLI (`/usr/bin/php`), `phar.phar`, `php-config`, `phpize`, headers + build environment, production `php.ini` (`extension_dir` set, curl+zip enabled), 19 shared modules, man pages |
+| `php-fpm` | `/usr/bin/php-fpm`, systemd unit (`Type=notify`, unix socket `/run/php-fpm/php-fpm.sock`, `error_log = syslog`), tmpfiles.d for `/run/php-fpm`, status page, man page |
+| `php-gd` | `gd.so` (links external libgd, like upstream) |
+| `php-sqlite` | `sqlite3.so` + `pdo_sqlite.so` |
+| `php-sodium` | `sodium.so` |
+
+The `php` package ships 19 shared modules: bcmath, bz2, calendar, curl,
+exif, ftp, gettext, gmp, iconv, intl, mysqli, pdo_mysql, shmop, soap,
+sockets, sysvmsg, sysvsem, sysvshm, zip. Statically linked core: pcntl,
+mbstring, openssl, argon2 (password hashing), zlib, readline, PDO,
+mysqlnd, Phar, posix, OPcache — 23 shared modules in total.
+
+ALARM's `php` package ships 22 modules; the three extras (`dba`, `ffi`,
+`ldap`) are deliberately not built — Nextcloud doesn't need them and they
+would add gdbm/libffi/openldap dependencies.
+
+Runtime deps of `php`: `openssl libxml2 curl libzip pcre2 oniguruma argon2
+icu zlib bzip2 gmp readline gcc-libs` (+ `postgresql-libs` when built with
+`DB_DRIVER=pgsql`). PCRE2 and libgd are linked externally (like upstream),
+so the board needs `pcre2` and `gd` installed.
+
+## Quick start
+
+### Cross-build (recommended — compiles on the x86_64 host)
+
+Prerequisites on the host:
+
+    sudo pacman -S aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc \
+        aarch64-linux-gnu-binutils qemu-arm-static
+
+1. Mirror the board's filesystem into the sysroot (needs `BOARD=`):
+
+       BOARD=root@192.168.69.144 ./build-php.sh sysroot
+
+   `./build-php.sh deps` prints which packages the board should have
+   installed first. The sysroot **must** contain the board's glibc
+   (`libc.so.6`, `ld-linux-aarch64.so.1`) — see "glibc version nodes".
+
+2. Build (full build ≈ 10–15 min on 16 cores):
+
+       ./build-php.sh pkg        # = CROSS_COMPILE=aarch64-linux-gnu- makepkg -f
+
+   Produces five `*.pkg.tar.zst` files in this directory.
+
+3. Deploy to the board:
+
+       BOARD=root@192.168.69.144 ./build-php.sh deploy
+
+   scp's the packages and runs `sudo pacman -U --noconfirm`.
+
+### Native build (on the board)
+
+    makepkg
+
+Without `CROSS_COMPILE` the PKGBUILD switches to native mode and uses the
+board's own toolchain. `./build-php.sh native` is the equivalent shortcut.
+
+Run `./build-php.sh --help` for the full command list.
+
+## Configuration knobs (environment variables)
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `CROSS_COMPILE` | toolchain prefix; setting it enables cross mode | unset (native) |
+| `SYSROOT` | target sysroot | `/usr/$CHOST` |
+| `DB_DRIVER` | `mysql`, `pgsql`, or `sqlite` | `mysql` |
+| `FPM_USER` / `FPM_GROUP` | php-fpm pool user/group | `http` / `http` |
+
+- `DB_DRIVER=mysql` (default): shared `mysqli` + `pdo_mysql` backed by the
+  statically linked mysqlnd, socket `/run/mysqld/mysqld.sock`.
+- `DB_DRIVER=pgsql`: builds `pgsql` + `pdo_pgsql`, adds `postgresql-libs`.
+- `DB_DRIVER=sqlite`: sqlite3/pdo_sqlite only.
+
+## Apache integration
+
+php-fpm listens on a **unix socket** (`/run/php-fpm/php-fpm.sock`). With
+`mod_proxy` + `mod_proxy_fcgi` loaded, point the vhost at it:
+
+    <FilesMatch \.php$>
+        SetHandler "proxy:fcgi://unix:/run/php-fpm/php-fpm.sock"
+    </FilesMatch>
+
+Not `127.0.0.1:9000`. The board's existing `php-apache` (mod_php) package
+is untouched and keeps working; switch the Nextcloud vhost to the socket
+to serve it via FPM instead.
+
+After installing on the board:
+
+    sudo systemctl enable --now php-fpm
+    sudo systemctl restart httpd
+    php -v && php -m
+    sudo -u http php /path/to/nextcloud/occ status
+
+## Board notes
+
+- The board runs the ALARM php 8.5.13-1 stack (php, php-apache, php-fpm,
+  php-gd, php-sqlite, php-legacy + PECL apcu/igbinary/imagick/redis). Our
+  packages replace the same-named ones; `backup=` entries make pacman save
+  edited configs as `.pacsave` on upgrade.
+- The PECL extensions depend on bare `php` (no version pin), so they
+  survive the 8.5.13 → 8.5.14 replacement and share `/usr/lib/php/modules/`
+  without file conflicts.
+
+## glibc version nodes (important)
+
+Shipped binaries must not require a glibc version node newer than the
+board's. The board's ALARM glibc is 2.43+22; the host cross-toolchain's is
+2.44, which re-versioned `cosh`/`sinh` to `GLIBC_2.44`. A build linked
+against the toolchain's glibc failed on the board with:
+
+    php: /usr/lib/libm.so.6: version `GLIBC_2.44' not found (required by php)
+
+Root cause: ALARM ships `libc.so`/`libm.so` as GNU ld scripts whose GROUP
+members are absolute `/usr/lib/...` paths. The cross linker resolves those
+literally on the host (finding x86_64 libs there), skips them, and falls
+back to the toolchain's newer glibc. `--sysroot` does not fix this — the
+linker does not prefix ld-script member paths with it.
+
+The PKGBUILD therefore:
+
+1. guards that the sysroot contains the board's glibc,
+2. rewrites the sysroot's ld-script members to sysroot-absolute paths so
+   `-lc`/`-lm` bind the board's glibc (idempotent; runs on every build),
+3. after the build, compares every shipped binary's required glibc version
+   nodes against the sysroot's libc/libm and fails if any exceeds them.
+
+Refreshing the sysroot from the board (`build-php.sh sysroot`) needs no
+extra steps — the rewrite happens automatically on the next build.
+
+## Verification
+
+Cross-built binaries are smoke-tested under qemu (`qemu-aarch64-static`
+with `QEMU_LD_PREFIX` pointing at a prefix that holds the target libraries
+plus glibc): `php -v`, `php -m` (the shipped ini auto-loads curl+zip),
+`php-fpm -t`, `phar.phar`, and a functional script exercising all 23
+shared modules (bcadd, curl_version, idn_to_ascii, PDO mysql driver,
+imagecreate via external libgd, SQLite3, sodium, …).
+
+## Repository layout
+
+| File | Purpose |
+|---|---|
+| `PKGBUILD` | split-package build (cross + native modes) |
+| `build-php.sh` | orchestrator: `sysroot`, `deps`, `pkg`, `native`, `deploy`, `all` |
+| `php-fpm.patch` | upstream Arch patch: fpm unix-socket listen, syslog error_log, pid path |
+| `php.ini.patch` | production ini: `extension_dir` + curl/zip enabled |
+| `php-fpm.tmpfiles` | tmpfiles.d entry for `/run/php-fpm` |
+| `php-8.5.14.tar.xz{,.asc}` | release tarball + GPG signature |
+| `src/`, `pkg/`, `*.pkg.tar.zst`, `*.log` | build outputs (gitignored) |
+
+Source tarball: <https://www.php.net/distributions/php-8.5.14.tar.xz>,
+sha256 `1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e`,
+signed by Daniel Scherzer (GPG key
+`D95C03BC702BE9515344AE3374E44BC9067701A5`). `makepkg` verifies the sha256
+and the signature automatically.
