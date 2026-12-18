@@ -40,13 +40,21 @@ Prerequisites on the host:
     sudo pacman -S aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc \
         aarch64-linux-gnu-binutils qemu-arm-static
 
-1. Mirror the board's filesystem into the sysroot (needs `BOARD=`):
+1. Construct the cross sysroot — by default from ALARM mirror packages
+   (no board needed, reproducible):
 
-       BOARD=root@192.168.69.144 ./build-php.sh sysroot
+       ./build-php.sh sysroot
+
+   Or mirror the board's actual filesystem (exact version match; needs
+   `BOARD=` and ssh key auth):
+
+       BOARD=root@192.168.69.144 ./build-php.sh sysroot board
 
    `./build-php.sh deps` prints which packages the board should have
-   installed first. The sysroot **must** contain the board's glibc
-   (`libc.so.6`, `ld-linux-aarch64.so.1`) — see "glibc version nodes".
+   installed first (board-mirror path). The sysroot **must** contain the
+   board's glibc (`libc.so.6`, `ld-linux-aarch64.so.1`) — see "glibc
+   version nodes". The package-based sysroot pulls the current ALARM glibc,
+   which matches the board's.
 
 2. Build (full build ≈ 10–15 min on 16 cores):
 
@@ -73,10 +81,12 @@ Run `./build-php.sh --help` for the full command list.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `BOARD` | ssh target of the board (`user@host`); required by `sysroot`/`deploy` | unset |
+| `BOARD` | ssh target of the board (`user@host`); required by `sysroot board`/`deploy` | unset |
 | `BOARD_PORT` | ssh port for `BOARD`, e.g. `2222` (sets the port flag for ssh/scp automatically). A `~/.ssh/config` `Host` entry with `Port` also works | `22` |
 | `CROSS_COMPILE` | toolchain prefix; setting it enables cross mode | unset (native) |
 | `SYSROOT` | target sysroot | `/usr/$CHOST` |
+| `ALARM_MIRROR` | ALARM package repo base URL used by the package-based `sysroot` | `http://mi.us.mirror.archlinuxarm.org/aarch64` |
+| `PKG_CACHE` | package/db download cache for the package-based `sysroot` | `.pkgcache` in this directory |
 | `DB_DRIVER` | `mysql`, `pgsql`, or `sqlite` | `mysql` |
 | `FPM_USER` / `FPM_GROUP` | php-fpm pool user/group | `http` / `http` |
 
@@ -138,8 +148,9 @@ The PKGBUILD therefore:
 3. after the build, compares every shipped binary's required glibc version
    nodes against the sysroot's libc/libm and fails if any exceeds them.
 
-Refreshing the sysroot from the board (`build-php.sh sysroot`) needs no
-extra steps — the rewrite happens automatically on the next build.
+Refreshing the sysroot (`build-php.sh sysroot` from packages, or
+`build-php.sh sysroot board` from the board) needs no extra steps — the
+rewrite happens automatically on the next build.
 
 ## Verification
 
