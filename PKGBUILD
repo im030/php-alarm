@@ -302,6 +302,13 @@ build() {
     EXTENSION_DIR=/usr/lib/php/modules
     export EXTENSION_DIR
 
+    # diagnostic: print the environment configure inherits (what makepkg's
+    # buildenv + this PKGBUILD actually exported) — used to diagnose the
+    # CI 'C compiler cannot create executables' failure.
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+        { env | grep -E '^(CC|CXX|CPP|AR|RANLIB|NM|READELF|STRIP|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|LDLIBS|LIBS|PKG_CONFIG[A-Z_]*|QEMU_LD_PREFIX|TMPDIR|PATH|CHOST|CARCH|MAKEFLAGS|LTOFLAGS|DEBUG_CFLAGS|DEBUG_LDFLAGS)=' | sort; } || true
+    fi
+
     ./configure \
         "${host_flag[@]}" \
         "${_phpconfig[@]}" \

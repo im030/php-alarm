@@ -124,13 +124,21 @@ jobs:
         # Reproduces configure's workability test with the exact flag sets
         # build() uses, so a toolchain/flag problem surfaces here with
         # gcc's own error instead of an opaque 'C compiler cannot create
-        # executables' deep in the build. Test 1: bare toolchain. Test 2:
-        # the PKGBUILD's cross flags plus stock makepkg.conf LDFLAGS.
+        # executables' deep in the build.
+        #   Test 1: bare toolchain.
+        #   Test 2: the PKGBUILD's cross flags with hand-written linker flags.
+        #   Test 3: an exact reproduction of configure's test — no -o (the
+        #     default output name is what configure relies on), the
+        #     -ffile-prefix-map build() appends, and LDFLAGS sourced from the
+        #     container's own /etc/makepkg.conf — run in a build-owned CWD.
         run: |
           set -eux
+          makepkg --version 2>/dev/null | head -n 1 || true
+          pacman --version | head -n 1 || true
           printf 'int main(void){return 0;}\n' > /tmp/pf.c
           su - build -c "aarch64-linux-gnu-gcc /tmp/pf.c -o /tmp/pf && echo 'pre-flight plain: OK'"
           su - build -c "aarch64-linux-gnu-gcc -O2 -pipe -I'$SYSROOT/usr/include' /tmp/pf.c -L'$SYSROOT/usr/lib' -Wl,-rpath-link,'$SYSROOT/usr/lib' -Wl,--allow-shlib-undefined -Wl,-O1,--sort-common,--as-needed,-z,relro,-z,now -o /tmp/pf2 && echo 'pre-flight with PKGBUILD flags: OK'"
+          su - build -c "mkdir -p /tmp/wt && printf 'int main(void){return 0;}\n' > /tmp/wt/conftest.c && cd /tmp/wt && . /etc/makepkg.conf && aarch64-linux-gnu-gcc -O2 -pipe -ffile-prefix-map='$GITHUB_WORKSPACE/src=.' -I'$SYSROOT/usr/include' -L'$SYSROOT/usr/lib' -Wl,-rpath-link,'$SYSROOT/usr/lib' -Wl,--allow-shlib-undefined \$LDFLAGS conftest.c && ls -la a.out && echo 'pre-flight exact: OK'"
 
       - name: Build packages
         # makepkg refuses to run as root, so it runs as the 'build' user;
@@ -141,10 +149,22 @@ jobs:
         run: |
           set -eux
           if ! su - build -c "cd '$GITHUB_WORKSPACE' && SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"; then
-              echo "::error::makepkg failed — dumping config.log + a compiler probe"
+              echo "::error::makepkg failed — dumping diagnostics"
+              makepkg --version 2>/dev/null | head -n 2 || true
+              pacman --version | head -n 1 || true
+              df -h / /tmp 2>/dev/null || true
+              echo "--- /etc/makepkg.conf (non-comment lines) ---"
+              grep -vE '^[[:space:]]*#' /etc/makepkg.conf | head -n 90 || true
+              echo "--- rewritten ld scripts ---"
+              cat "$SYSROOT/usr/lib/libc.so" "$SYSROOT/usr/lib/libm.so" 2>/dev/null || true
+              ls -la "$SYSROOT/usr/lib/libc.so.6" "$SYSROOT/usr/lib/libc_nonshared.a" "$SYSROOT/usr/lib/ld-linux-aarch64.so.1" 2>&1 || true
               find "$GITHUB_WORKSPACE/src" -name config.log 2>/dev/null | while read -r c; do
-                  echo "--- $c ---"
-                  tail -n 80 "$c"
+                  echo "--- $c: head (invocation + environment) ---"
+                  head -n 70 "$c"
+                  echo "--- $c: from the C compiler checks on ---"
+                  awk '/checking for aarch64-linux-gnu-cc/,0' "$c" | head -n 160
+                  echo "--- $c: tail ---"
+                  tail -n 40 "$c"
               done
               su - build -c "aarch64-linux-gnu-gcc -v /tmp/pf.c -o /tmp/pf3" 2>&1 | tail -n 40 || true
               exit 1
