@@ -95,15 +95,34 @@ cmd_sysroot() {
     need_board sysroot
     check_toolchain
     info "Mirroring $BOARD:/usr/{lib,include} into $SYSROOT/usr/ (sudo may prompt)"
-    # tar-over-ssh, NOT rsync: the ssh client runs as the invoking user, so
-    # public-key auth from ~/.ssh (key file or agent) is used. Under sudo,
-    # ssh would run as root with root's ~/.ssh and a dropped SSH_AUTH_SOCK,
-    # breaking key-only login. sudo is used only to write into $SYSROOT;
-    # the board needs nothing but tar.
+    local rtar="/tmp/php-sysroot-$$.tar"
+    local ltar="${TMPDIR:-/tmp}/php-sysroot-$$.tar"
+    # Two-stage mirror: tar to a file on the board, pull it with scp, extract
+    # locally. ssh/scp run as the invoking user (public-key auth from ~/.ssh;
+    # under sudo the client would run as root with root's keys and a dropped
+    # SSH_AUTH_SOCK). A piped 'ssh tar | tar -x' is fragile — any stdout noise
+    # from the remote shell, or a failed ssh (auth etc.), leaves the local tar
+    # with an empty/garbage stream and it only reports "does not look like a
+    # tar archive". This form fails at the responsible step and reports why.
+    info "Archiving /usr/{lib,include} on $BOARD ..."
+    ssh "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" \
+        "tar -C /usr -cf '$rtar' lib include && [ -s '$rtar' ]" \
+        || die "archiving on $BOARD failed — ssh/auth problem, no tar on the board, or /usr/{lib,include} missing"
+    info "Copying archive from $BOARD ..."
+    if ! scp "${SCP_PORT[@]+"${SCP_PORT[@]}"}" "$BOARD:$rtar" "$ltar"; then
+        rm -f "$ltar"
+        ssh "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" "rm -f '$rtar'" >/dev/null 2>&1 || true
+        die "copying $rtar from $BOARD failed"
+    fi
+    ssh "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" "rm -f '$rtar'" >/dev/null 2>&1 || true
     sudo mkdir -p "$SYSROOT/usr"
     sudo rm -rf "$SYSROOT/usr/lib" "$SYSROOT/usr/include"
-    ssh "${SSH_PORT[@]+"${SSH_PORT[@]}"}" "$BOARD" "tar -C /usr -cf - lib include" \
-        | sudo tar -xf - -C "$SYSROOT/usr"
+    info "Extracting into $SYSROOT/usr ..."
+    if ! sudo tar -xf "$ltar" -C "$SYSROOT/usr"; then
+        rm -f "$ltar"
+        die "extraction into $SYSROOT/usr failed"
+    fi
+    rm -f "$ltar"
     info "Sysroot ready: $SYSROOT"
 }
 
