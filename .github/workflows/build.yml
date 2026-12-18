@@ -145,10 +145,11 @@ jobs:
         # PHP_VERSION/DB_DRIVER/SYSROOT are passed through su's command
         # string. --nodeps skips the dependency check: the container has
         # the full cross toolchain + qemu, and the packages' runtime deps
-        # are not needed to build.
+        # are not needed to build. GITHUB_ACTIONS=true is passed too so the
+        # PKGBUILD's build-env dump runs inside makepkg (su - drops it).
         run: |
           set -eux
-          if ! su - build -c "cd '$GITHUB_WORKSPACE' && SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"; then
+          if ! su - build -c "cd '$GITHUB_WORKSPACE' && GITHUB_ACTIONS=true SYSROOT='$SYSROOT' PHP_VERSION='$PHP_VERSION' DB_DRIVER='$DB_DRIVER' ./build-php.sh pkg --nodeps"; then
               echo "::error::makepkg failed — dumping diagnostics"
               makepkg --version 2>/dev/null | head -n 2 || true
               pacman --version | head -n 1 || true

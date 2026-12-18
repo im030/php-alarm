@@ -347,12 +347,32 @@ build() {
         --disable-phpdbg \
         "${_phpextensions[@]}"
 
-    make -j"$(nproc)"
+    # php's Makefile generates ext/phar/phar.{php,phar} and installs them by
+    # running the freshly built CLI, gated on whether it executes
+    # (TEST_PHP_EXECUTABLE_RES — 'Exec format error' when the target binary
+    # cannot run). qemu binfmt is frequently unavailable (CI containers ship
+    # qemu-user-static without the binfmt rules), so the gate fails and phar
+    # is skipped — package_php() then dies on the missing phar.phar (run 5).
+    # In cross mode with qemu available, force the gate open and run the phar
+    # command through qemu-aarch64-static explicitly (no binfmt needed);
+    # QEMU_LD_PREFIX above points qemu at the target libraries. The override
+    # mirrors the Makefile's own PHP_PHARCMD_EXECUTABLE (fresh CLI + -n +
+    # extension_dir; no .la files exist on php 8.5, so no -d extension flags).
+    local make_phar_over=()
+    if [[ -n ${_cross:-} ]] && command -v qemu-aarch64-static >/dev/null 2>&1 \
+        && [[ -n ${QEMU_LD_PREFIX:-} ]]; then
+        make_phar_over=(
+            TEST_PHP_EXECUTABLE_RES=0
+            "PHP_PHARCMD_EXECUTABLE=qemu-aarch64-static $PWD/sapi/cli/php -n -d extension_dir=$PWD/modules"
+        )
+    fi
+
+    make -j"$(nproc)" "${make_phar_over[@]}"
 
     # stage the full install tree once; the package_*() functions below copy
     # their subsets from it. php's Makefile honours INSTALL_ROOT (not DESTDIR).
     rm -rf "$srcdir/stage"
-    make install INSTALL_ROOT="$srcdir/stage"
+    make install INSTALL_ROOT="$srcdir/stage" "${make_phar_over[@]}"
 
     # make install symlinks phar -> phar.phar; if phar.phar wasn't generated
     # (cross build without qemu binfmt), drop the dangling symlink
@@ -417,12 +437,18 @@ package_php() {
 
     local stage="$srcdir/stage"
 
-    # CLI + phar + build helpers
+    # CLI + build helpers
     install -Dm755 "$stage/usr/bin/php"        "$pkgdir/usr/bin/php"
-    install -Dm755 "$stage/usr/bin/phar.phar"  "$pkgdir/usr/bin/phar.phar"
     install -Dm755 "$stage/usr/bin/php-config" "$pkgdir/usr/bin/php-config"
     install -Dm755 "$stage/usr/bin/phpize"     "$pkgdir/usr/bin/phpize"
-    ln -s phar.phar "$pkgdir/usr/bin/phar"
+
+    # phar command: shipped only when phar.phar was generated (build() forces
+    # generation via qemu in cross mode whenever qemu-aarch64-static exists;
+    # a qemu-less fallback skips it and the package simply has no phar)
+    if [[ -e "$stage/usr/bin/phar.phar" ]]; then
+        install -Dm755 "$stage/usr/bin/phar.phar" "$pkgdir/usr/bin/phar.phar"
+        ln -s phar.phar "$pkgdir/usr/bin/phar"
+    fi
 
     # headers + build environment + shared modules
     install -d "$pkgdir/usr/include" "$pkgdir/usr/lib/php"
@@ -440,9 +466,16 @@ package_php() {
 
     # man pages
     local m
-    for m in php phar phar.phar php-config phpize; do
+    for m in php php-config phpize; do
         install -Dm644 "$stage/usr/share/man/man1/$m.1" "$pkgdir/usr/share/man/man1/$m.1"
     done
+    if [[ -e "$stage/usr/bin/phar.phar" ]]; then
+        for m in phar phar.phar; do
+            if [[ -e "$stage/usr/share/man/man1/$m.1" ]]; then
+                install -Dm644 "$stage/usr/share/man/man1/$m.1" "$pkgdir/usr/share/man/man1/$m.1"
+            fi
+        done
+    fi
 }
 
 package_php-fpm() {
