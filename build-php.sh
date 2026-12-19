@@ -22,8 +22,9 @@
 #                    Host entry with 'Port' works too
 #   CROSS_COMPILE  toolchain prefix          (default: aarch64-linux-gnu-)
 #   SYSROOT        target sysroot            (default: /usr/${CROSS_COMPILE%-})
-#   PHP_VERSION    PHP version to build        (default: 8.5.14; passed to
-#                  the PKGBUILD — other versions are downloaded from php.net)
+#   PHP_VERSION    PHP version to build        (default: the PKGBUILD's
+#                  fallback; passed through — other versions are downloaded
+#                  from php.net)
 #   ALARM_MIRROR   ALARM package repo base   (default: http://mi.us.mirror.archlinuxarm.org/aarch64)
 #   PKG_CACHE      package/db download cache (default: .pkgcache in this dir)
 #   DB_DRIVER      mysql|pgsql|sqlite        (default: mysql)
@@ -337,15 +338,16 @@ cmd_deploy() {
 
      sudo systemctl enable --now php-fpm
 
-     # Apache: make sure mod_proxy and mod_proxy_fcgi are loaded, then point
-     # the vhost at the php-fpm unix socket, e.g.:
+     # Point your web server at the php-fpm unix socket, e.g. for Apache
+     # (mod_proxy + mod_proxy_fcgi loaded):
      #   <FilesMatch \.php$>
      #       SetHandler "proxy:fcgi://unix:/run/php-fpm/php-fpm.sock"
      #   </FilesMatch>
-     sudo systemctl restart httpd
+     # (nginx: fastcgi_pass unix:/run/php-fpm/php-fpm.sock;)
+     sudo systemctl restart <your web server>    # e.g. httpd, nginx
 
      php -v && php -m
-     sudo -u http php /path/to/nextcloud/occ status
+     sudo -u http php /path/to/app/cli.php       # e.g. Nextcloud: occ status
 
    If pacman reports missing dependencies, install them on the board first.
 EOF

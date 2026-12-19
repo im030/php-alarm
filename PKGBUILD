@@ -1,6 +1,7 @@
 # Maintainer: dic1911
 #
-# PHP 8.5 for Nextcloud (CLI + FPM SAPIs) for Arch Linux ARM (aarch64).
+# PHP for Arch Linux ARM (aarch64): CLI + FPM SAPIs + split extension
+# packages.
 #
 # Split packages follow the upstream Arch/ALARM packaging structure:
 #   php         CLI + shared modules + php.ini
@@ -19,9 +20,10 @@
 # Knobs (environment variables):
 #   CROSS_COMPILE   toolchain prefix; setting it enables cross mode
 #   SYSROOT         target sysroot            (default: /usr/$CHOST)
-#   PHP_VERSION     PHP version to build      (default: 8.5.14; the tracked
-#                   tarball covers the default only — other versions are
-#                   downloaded from php.net and their sha256 is not pinned)
+#   PHP_VERSION     PHP version to build      (default: the version whose
+#                   tarball + signature is tracked in git; other versions
+#                   are downloaded from php.net, GPG-verified, sha256 not
+#                   pinned)
 #   DB_DRIVER       mysql | pgsql | sqlite    (default: mysql)
 #   FPM_USER        php-fpm pool user         (default: http)
 #   FPM_GROUP       php-fpm pool group        (default: http)

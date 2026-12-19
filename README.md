@@ -1,12 +1,14 @@
-# PHP 8.5 for Nextcloud — Arch Linux ARM (aarch64)
+# PHP — Arch Linux ARM (aarch64)
 
-Arch Linux ARM (ALARM) packaging of PHP 8.5.14 for any aarch64 device,
-tuned for Nextcloud: CLI (`occ`) + PHP-FPM behind Apache. Split packages
-follow the upstream Arch/ALARM package structure. They can be
-cross-compiled on an x86_64 Arch/Artix host and installed on the device
-with `pacman`, or built natively on the device itself. The binaries demand
-only the glibc version nodes current ALARM provides (2.43), so they run on
-any ALARM aarch64 device.
+Arch Linux ARM (ALARM) packaging of PHP for any aarch64 device. Ships the
+CLI, PHP-FPM and split extension packages following the upstream
+Arch/ALARM package structure. Nothing here is tied to a particular web
+server (Apache, nginx, …) or application (Nextcloud, …) — the shipped
+module set is listed below. They can be cross-compiled on an x86_64
+Arch/Artix host and installed on the device with `pacman`, or built
+natively on the device itself. The binaries demand only the glibc version
+nodes current ALARM provides (2.43), so they run on any ALARM aarch64
+device.
 
 ## Packages
 
@@ -25,8 +27,8 @@ mbstring, openssl, argon2 (password hashing), zlib, readline, PDO,
 mysqlnd, Phar, posix, OPcache — 23 shared modules in total.
 
 ALARM's `php` package ships 22 modules; the three extras (`dba`, `ffi`,
-`ldap`) are deliberately not built — Nextcloud doesn't need them and they
-would add gdbm/libffi/openldap dependencies.
+`ldap`) are deliberately not built — they are not needed for typical web
+workloads and would add gdbm/libffi/openldap dependencies.
 
 Runtime deps of `php`: `openssl libxml2 curl libzip pcre2 oniguruma argon2
 icu zlib bzip2 gmp readline gcc-libs` (+ `postgresql-libs` when built with
@@ -67,14 +69,15 @@ Prerequisites on the host:
 
    Produces five `*.pkg.tar.zst` files in this directory.
 
-   To build a different version (e.g. 8.5.13):
+   To build a different version:
 
-       PHP_VERSION=8.5.13 ./build-php.sh pkg
+       PHP_VERSION=<X.Y.Z> ./build-php.sh pkg
 
-   makepkg downloads that tarball from php.net (only the default 8.5.14
-   pair is tracked in git); the `.asc` is still GPG-verified via
-   `keys/pgp/`, but a non-default tarball's sha256 is not pinned. The
-   shipped patches target the 8.5 series.
+   makepkg downloads that tarball from php.net (only the default
+   version's pair is tracked in git); the `.asc` is still GPG-verified
+   via `keys/pgp/`, but a non-default tarball's sha256 is not pinned.
+   The shipped patches target the default version's sources; another
+   series may need them adjusted.
 
 3. Deploy to the board:
 
@@ -99,8 +102,8 @@ same toolchain as the host prerequisites above (the cross packages and
 `qemu-user-static` are in Arch's official `extra` repo):
 
 - **workflow_dispatch** — enter the PHP version (`php_version`, `X.Y.Z`)
-  and the DB driver; defaults `8.5.14` / `mysql`.
-- **tag push** (`v8.5.14` etc.) — the version is taken from the tag.
+  and the DB driver; defaults to the PKGBUILD's current default / `mysql`.
+- **tag push** (`v*`) — the version is taken from the tag.
 
 Each run:
 
@@ -131,7 +134,7 @@ keys must be present for any version's build to pass.
 | `BOARD_PORT` | ssh port for `BOARD`, e.g. `2222` (sets the port flag for ssh/scp automatically). A `~/.ssh/config` `Host` entry with `Port` also works | `22` |
 | `CROSS_COMPILE` | toolchain prefix; setting it enables cross mode | unset (native) |
 | `SYSROOT` | target sysroot | `/usr/$CHOST` |
-| `PHP_VERSION` | PHP version to build (`X.Y.Z`); the tracked tarball + signature covers the default only — other versions are downloaded from php.net and GPG-verified, but their sha256 is not pinned | `8.5.14` |
+| `PHP_VERSION` | PHP version to build (`X.Y.Z`); the tracked tarball + signature covers the default only — other versions are downloaded from php.net and GPG-verified, but their sha256 is not pinned | the PKGBUILD's default |
 | `ALARM_MIRROR` | ALARM package repo base URL used by the package-based `sysroot` | `http://mi.us.mirror.archlinuxarm.org/aarch64` |
 | `PKG_CACHE` | package/db download cache for the package-based `sysroot` | `.pkgcache` in this directory |
 | `DB_DRIVER` | `mysql`, `pgsql`, or `sqlite` | `mysql` |
@@ -142,35 +145,37 @@ keys must be present for any version's build to pass.
 - `DB_DRIVER=pgsql`: builds `pgsql` + `pdo_pgsql`, adds `postgresql-libs`.
 - `DB_DRIVER=sqlite`: sqlite3/pdo_sqlite only.
 
-## Apache integration
+## Web server integration
 
-php-fpm listens on a **unix socket** (`/run/php-fpm/php-fpm.sock`). With
-`mod_proxy` + `mod_proxy_fcgi` loaded, point the vhost at it:
+php-fpm listens on a **unix socket** (`/run/php-fpm/php-fpm.sock`). Any
+FastCGI-capable web server can point at it. For Apache, load `mod_proxy`
++ `mod_proxy_fcgi` and use:
 
     <FilesMatch \.php$>
         SetHandler "proxy:fcgi://unix:/run/php-fpm/php-fpm.sock"
     </FilesMatch>
 
-Not `127.0.0.1:9000`. The board's existing `php-apache` (mod_php) package
-is untouched and keeps working; switch the Nextcloud vhost to the socket
-to serve it via FPM instead.
+(not `127.0.0.1:9000`). For nginx, the equivalent is
+`fastcgi_pass unix:/run/php-fpm/php-fpm.sock;`. An existing mod_php setup
+is untouched and keeps working; switch a vhost to the socket to serve it
+via FPM instead.
 
-After installing on the board:
+After installing:
 
     sudo systemctl enable --now php-fpm
-    sudo systemctl restart httpd
+    sudo systemctl restart <your web server>    # e.g. httpd, nginx
     php -v && php -m
-    sudo -u http php /path/to/nextcloud/occ status
+    sudo -u http php /path/to/app/cli.php       # e.g. Nextcloud: occ status
 
 ## Board notes
 
-- The board runs the ALARM php 8.5.13-1 stack (php, php-apache, php-fpm,
-  php-gd, php-sqlite, php-legacy + PECL apcu/igbinary/imagick/redis). Our
-  packages replace the same-named ones; `backup=` entries make pacman save
-  edited configs as `.pacsave` on upgrade.
+- The board runs an ALARM php stack (php, php-apache, php-fpm, php-gd,
+  php-sqlite, php-legacy + PECL apcu/igbinary/imagick/redis). Our packages
+  replace the same-named ones; `backup=` entries make pacman save edited
+  configs as `.pacsave` on upgrade.
 - The PECL extensions depend on bare `php` (no version pin), so they
-  survive the 8.5.13 → 8.5.14 replacement and share `/usr/lib/php/modules/`
-  without file conflicts.
+  survive a version replacement and share `/usr/lib/php/modules/` without
+  file conflicts.
 
 ## glibc version nodes (important)
 
@@ -217,13 +222,12 @@ imagecreate via external libgd, SQLite3, sodium, …).
 | `php-fpm.patch` | upstream Arch patch: fpm unix-socket listen, syslog error_log, pid path |
 | `php.ini.patch` | production ini: `extension_dir` + curl/zip enabled |
 | `php-fpm.tmpfiles` | tmpfiles.d entry for `/run/php-fpm` |
-| `php-8.5.14.tar.xz{,.asc}` | release tarball + GPG signature (default `PHP_VERSION`) |
+| `php-<version>.tar.xz{,.asc}` | release tarball + GPG signature for the default `PHP_VERSION` (tracked in git) |
 | `keys/pgp/` | php.net release signing keys (both keys php.net rotates between; imported by CI for `.asc` verification) |
 | `.github/workflows/build.yml` | CI: parameterized cross-build on ubuntu-latest (Arch container) |
 | `src/`, `pkg/`, `*.pkg.tar.zst`, `*.log` | build outputs (gitignored) |
 
-Source tarball: <https://www.php.net/distributions/php-8.5.14.tar.xz>,
-sha256 `1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e`,
-signed by Daniel Scherzer (GPG key
-`D95C03BC702BE9515344AE3374E44BC9067701A5`). `makepkg` verifies the sha256
-and the signature automatically.
+Source tarballs come from <https://www.php.net/distributions/>; the default
+version's sha256 is pinned in the PKGBUILD and every tarball's `.asc` is
+GPG-verified against the keys in `keys/pgp/` — `makepkg` checks both
+automatically.
