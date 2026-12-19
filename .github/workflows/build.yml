@@ -285,6 +285,23 @@ jobs:
           for m in "${mods[@]}"; do args+=("-d" "extension=$m"); done
           qemu-aarch64-static -L "$qpre" /usr/bin/php "${args[@]}" /tmp/smoke.php
 
+      - name: List packages to upload
+        # The artifact name is only a label — the contents are whatever the
+        # upload glob matches. Print the actual file list and digests so the
+        # log proves every split package shipped (php, php-fpm, php-gd,
+        # php-sqlite, php-sodium), not just the main one, and fail early if
+        # any went missing.
+        run: |
+          set -eu
+          ls -la ./*.pkg.tar.zst
+          sha256sum ./*.pkg.tar.zst
+          n=$(ls ./*.pkg.tar.zst | wc -l)
+          echo "packages to upload: $n"
+          if (( n < 5 )); then
+              echo "::error::expected at least 5 packages, found $n"
+              exit 1
+          fi
+
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
