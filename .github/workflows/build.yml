@@ -353,12 +353,26 @@ jobs:
               "" \
               "sha256sums:" \
               "$sums")"
-          # Retry: ghr's -delete path deletes the release and its git tag
-          # ref, then recreates both. Recreating the release right after
-          # the ref deletion can hit GitHub's propagation lag (run 12 died
-          # here, ghr exit 11). A later attempt finds no release (the first
-          # one deleted it) and takes the create-new path, which has never
-          # failed (runs 11 and 13).
+          # Pre-delete any existing release for the tag, leaving the git
+          # tag ref alone. ghr's -delete recreate path deletes the release
+          # AND the tag ref, then POSTs ~5s later — GitHub can answer
+          # 403 "Resource not accessible by integration" while the ref
+          # deletion propagates (run 12). With the release gone beforehand,
+          # ghr's GetReleaseByTag 404s and it takes the create-new path
+          # against the still-present tag ref (run 11's proven path: the
+          # POST never races a deleted ref).
+          auth="Authorization: Bearer ${{ github.token }}"
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          rel_id="$(curl -sf -H "$auth" "$api/releases/tags/$tag" \
+              | grep -oE '"id": ?[0-9]+' | head -n 1 | grep -oE '[0-9]+')" || true
+          if [[ -n "${rel_id:-}" ]]; then
+              curl -sf -X DELETE -H "$auth" "$api/releases/$rel_id" >/dev/null \
+                  || echo "warning: pre-delete of release $rel_id failed; ghr will recreate it"
+          fi
+          # Safety net: if the pre-delete failed or a transient API error
+          # hit the POST/upload, retry. Each attempt is idempotent (ghr
+          # -delete recreates whatever exists; a later attempt finds no
+          # release and takes the create-new path).
           rc=0
           for attempt in 1 2 3; do
               rc=0
