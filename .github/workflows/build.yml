@@ -353,10 +353,24 @@ jobs:
               "" \
               "sha256sums:" \
               "$sums")"
-          "$ghr" -delete \
-              -u "${{ github.repository_owner }}" -r "${GITHUB_REPOSITORY#*/}" \
-              -c "$GITHUB_SHA" -t "${{ github.token }}" \
-              -n "PHP ${PHP_VERSION} (aarch64)" \
-              -b "$body" \
-              "$tag" /tmp/release
+          # Retry: ghr's -delete path deletes the release and its git tag
+          # ref, then recreates both. Recreating the release right after
+          # the ref deletion can hit GitHub's propagation lag (run 12 died
+          # here, ghr exit 11). A later attempt finds no release (the first
+          # one deleted it) and takes the create-new path, which has never
+          # failed (runs 11 and 13).
+          rc=0
+          for attempt in 1 2 3; do
+              rc=0
+              "$ghr" -delete \
+                  -u "${{ github.repository_owner }}" -r "${GITHUB_REPOSITORY#*/}" \
+                  -c "$GITHUB_SHA" -t "${{ github.token }}" \
+                  -n "PHP ${PHP_VERSION} (aarch64)" \
+                  -b "$body" \
+                  "$tag" /tmp/release || rc=$?
+              [[ "$rc" -eq 0 ]] && break
+              echo "ghr attempt $attempt failed (rc=$rc); retrying in 15s"
+              sleep 15
+          done
+          [[ "$rc" -eq 0 ]] || { echo "::error::ghr failed after 3 attempts (rc=$rc)"; exit 1; }
           echo "::notice::release ${tag} published with $(ls /tmp/release | wc -l) assets"
