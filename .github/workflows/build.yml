@@ -1,7 +1,7 @@
 name: build
 
 # Builds the split packages (php, php-fpm, php-gd, php-sqlite, php-sodium)
-# for the Rock 5B (RK3588, aarch64) inside an Arch Linux container on an
+# for Arch Linux ARM (aarch64) inside an Arch Linux container on an
 # ubuntu-latest runner — the same toolchain the README's host prerequisites
 # describe (aarch64-linux-gnu-* cross toolchain + qemu user-mode emulation).
 #
@@ -343,7 +343,7 @@ jobs:
           # would leave unindented lines inside the YAML block scalar and
           # end it early.
           body="$(printf '%s\n' \
-              "PHP ${PHP_VERSION} split packages for Rock 5B (RK3588, aarch64) — Arch Linux ARM." \
+              "PHP ${PHP_VERSION} split packages for Arch Linux ARM (aarch64)." \
               "" \
               "DB driver: ${DB_DRIVER}. CI build: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}" \
               "Unsigned packages; the board requires glibc <= 2.43." \
@@ -356,7 +356,7 @@ jobs:
           "$ghr" -delete \
               -u "${{ github.repository_owner }}" -r "${GITHUB_REPOSITORY#*/}" \
               -c "$GITHUB_SHA" -t "${{ github.token }}" \
-              -n "PHP ${PHP_VERSION} for Rock 5B (aarch64)" \
+              -n "PHP ${PHP_VERSION} for Arch Linux ARM (aarch64)" \
               -b "$body" \
               "$tag" /tmp/release
           echo "::notice::release ${tag} published with $(ls /tmp/release | wc -l) assets"

@@ -1,10 +1,12 @@
-# PHP 8.5 for Nextcloud — Rock 5B (RK3588, aarch64)
+# PHP 8.5 for Nextcloud — Arch Linux ARM (aarch64)
 
-Arch Linux ARM (ALARM) packaging of PHP 8.5.14 for the Radxa Rock 5B
-single-board computer, tuned for Nextcloud: CLI (`occ`) + PHP-FPM behind
-Apache. Split packages follow the upstream Arch/ALARM package structure.
-They can be cross-compiled on an x86_64 Arch/Artix host and installed on
-the board with `pacman`, or built natively on the board itself.
+Arch Linux ARM (ALARM) packaging of PHP 8.5.14 for any aarch64 device,
+tuned for Nextcloud: CLI (`occ`) + PHP-FPM behind Apache. Split packages
+follow the upstream Arch/ALARM package structure. They can be
+cross-compiled on an x86_64 Arch/Artix host and installed on the device
+with `pacman`, or built natively on the device itself. The binaries demand
+only the glibc version nodes current ALARM provides (2.43), so they run on
+any ALARM aarch64 device.
 
 ## Packages
 
@@ -111,7 +113,9 @@ Each run:
 4. smoke-tests everything under qemu user-mode emulation: `php -v`, the
    shipped ini's curl+zip auto-load, `php-fpm -t`, `phar.phar`, and all
    23 shared modules with functional checks,
-5. uploads the five packages as artifact `php-<version>-aarch64-<driver>`.
+5. uploads the five packages as artifact `php-<version>-aarch64-<driver>`,
+6. publishes them to the GitHub release `v<version>` via ghr — release
+   assets are anonymously downloadable (the artifact requires login).
 
 php.net rotates between two release signing keys (Daniel Scherzer and
 Volker Dusch); both ship in `keys/pgp/` and are imported into the build

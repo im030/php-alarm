@@ -1,6 +1,6 @@
 # Maintainer: dic1911
 #
-# PHP 8.5 for Nextcloud (CLI + FPM SAPIs) for Rock 5B (RK3588, aarch64).
+# PHP 8.5 for Nextcloud (CLI + FPM SAPIs) for Arch Linux ARM (aarch64).
 #
 # Split packages follow the upstream Arch/ALARM packaging structure:
 #   php         CLI + shared modules + php.ini

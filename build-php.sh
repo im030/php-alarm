@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Helper for building the PKGBUILD in this directory for the Rock 5B
-# (RK3588, aarch64) from an x86_64 Arch/Artix host — or natively on the board.
+# Helper for building the PKGBUILD in this directory for Arch Linux ARM
+# (aarch64) from an x86_64 Arch/Artix host — or natively on the device.
 #
 # Builds the split packages php, php-fpm, php-gd, php-sqlite, php-sodium
 # (the upstream Arch/ALARM packaging structure).
