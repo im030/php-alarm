@@ -356,7 +356,7 @@ jobs:
           "$ghr" -delete \
               -u "${{ github.repository_owner }}" -r "${GITHUB_REPOSITORY#*/}" \
               -c "$GITHUB_SHA" -t "${{ github.token }}" \
-              -n "PHP ${PHP_VERSION} for Arch Linux ARM (aarch64)" \
+              -n "PHP ${PHP_VERSION} (aarch64)" \
               -b "$body" \
               "$tag" /tmp/release
           echo "::notice::release ${tag} published with $(ls /tmp/release | wc -l) assets"
