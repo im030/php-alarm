@@ -9,7 +9,8 @@ name: build
 #   - workflow_dispatch: enter the PHP version (X.Y.Z) and the DB driver
 #   - push of a tag v<X.Y.Z>: the version is taken from the tag
 #
-# Result: the five *.pkg.tar.zst files as a workflow artifact, after a
+# Result: the five *.pkg.tar.zst files as a GitHub release (anonymously
+# downloadable, uploaded via ghr) and as a workflow artifact, after a
 # glibc version-node check (nothing may exceed the board's glibc) and a
 # qemu smoke test (php -v, ini auto-load, php-fpm -t, phar.phar, and all
 # 23 shared modules with functional checks).
@@ -38,6 +39,11 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+
+# ghr creates the GitHub release with GITHUB_TOKEN — it needs write access
+# to repository contents (the default token permissions are read-only).
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -311,3 +317,46 @@ jobs:
             *.pkg.tar.zst
           if-no-files-found: error
           retention-days: 30
+
+      - name: Create GitHub release (ghr)
+        # A real, anonymously downloadable release — workflow artifacts are
+        # login-gated, release assets are not. Single job, so the packages
+        # are already in the workspace; no download-artifact round-trip
+        # needed. ghr (tcnksm/ghr) uploads them as release assets with
+        # GITHUB_TOKEN (the permissions block grants contents: write).
+        # Packages are unsigned in both CI and local builds (no Sign in
+        # either makepkg.conf), so this is a full release, not a prerelease.
+        # -delete makes reruns replace the release for the same tag.
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          [[ "$tag" == v* ]] || tag="v${PHP_VERSION}"
+          curl -sL -o /tmp/ghr.tar.gz \
+            https://github.com/tcnksm/ghr/releases/download/v0.18.0/ghr_v0.18.0_linux_amd64.tar.gz
+          tar -xf /tmp/ghr.tar.gz -C /tmp
+          ghr="$(find /tmp -maxdepth 2 -type f -name ghr -path '*linux_amd64*' | head -n 1)"
+          chmod +x "$ghr"
+          mkdir -p /tmp/release
+          cp ./*.pkg.tar.zst /tmp/release/
+          sums="$(sha256sum ./*.pkg.tar.zst)"
+          # Build the release body line by line: a multi-line quoted string
+          # would leave unindented lines inside the YAML block scalar and
+          # end it early.
+          body="$(printf '%s\n' \
+              "PHP ${PHP_VERSION} split packages for Rock 5B (RK3588, aarch64) — Arch Linux ARM." \
+              "" \
+              "DB driver: ${DB_DRIVER}. CI build: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}" \
+              "Unsigned packages; the board requires glibc <= 2.43." \
+              "" \
+              "Install on the board (root): download all assets into one directory, then:" \
+              "    pacman -U *.pkg.tar.zst" \
+              "" \
+              "sha256sums:" \
+              "$sums")"
+          "$ghr" -delete \
+              -u "${{ github.repository_owner }}" -r "${GITHUB_REPOSITORY#*/}" \
+              -c "$GITHUB_SHA" -t "${{ github.token }}" \
+              -n "PHP ${PHP_VERSION} for Rock 5B (aarch64)" \
+              -b "$body" \
+              "$tag" /tmp/release
+          echo "::notice::release ${tag} published with $(ls /tmp/release | wc -l) assets"
